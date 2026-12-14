@@ -1,0 +1,320 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Plan {
+  TRIAL
+  PRO
+  FREE_SELFHOSTED
+  GESPERRT
+}
+
+enum AdminRolle {
+  OWNER
+  ADMIN
+}
+
+enum Verfuegbarkeitsstatus {
+  JA
+  NEIN
+  VIELLEICHT
+}
+
+enum Zuteilungsstatus {
+  VORSCHLAG_AUTO   // Scheduler picked from JA / VIELLEICHT responses
+  VORSCHLAG_BACKUP // No JA / VIELLEICHT available — admin must ask manually
+  BESTAETIGT
+  MANUELL_GEAENDERT
+}
+
+enum ZuteilungQuelle {
+  SCHEDULER
+  ADMIN
+}
+
+enum EventStatus {
+  GEPLANT
+  UMFRAGE_OFFEN
+  UMFRAGE_GESCHLOSSEN
+  ZUGETEILT
+  VEROEFFENTLICHT
+  ABGESAGT
+}
+
+enum UmfragerundStatus {
+  ENTWURF
+  OFFEN
+  GESCHLOSSEN
+  ABGESCHLOSSEN
+}
+
+// ---------------------------------------------------------------------------
+// Multi-Tenant: Organisation & flexible Rollen
+// ---------------------------------------------------------------------------
+
+model Organisation {
+  id                     String    @id @default(cuid())
+  slug                   String    @unique
+  name                   String
+  standardEventTitel     String    @default("Veranstaltung")
+  standardUhrzeit        String    @default("10:00")
+  standardVorlaufMinuten Int       @default(60)
+  zeitzone               String    @default("Europe/Berlin")
+  replyToEmail           String?
+  plan                   Plan      @default(TRIAL)
+  trialBis               DateTime?
+  istDemo                Boolean   @default(false)
+  abrechnungExternId     String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  rollen        Rolle[]
+  personen      Person[]
+  eventSerien   EventSerie[]
+  events        Event[]
+  umfragerunden Umfragerunde[]
+  teamLink      TeamLink?
+  admins        AdminMitgliedschaft[]
+}
+
+model Rolle {
+  id             String  @id @default(cuid())
+  organisationId String
+  name           String
+  farbe          String  @default("slate")
+  standardAnzahl Int     @default(1)
+  sortierung     Int     @default(0)
+  aktiv          Boolean @default(true)
+
+  organisation       Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  qualifikationen    PersonQualifikation[]
+  praeferenzPersonen Person[]
+  eventSlots         EventSlot[]
+  verfuegbarkeiten   Verfuegbarkeit[]
+  zuteilungen        Zuteilung[]
+
+  @@unique([organisationId, name])
+  @@index([organisationId])
+}
+
+// ---------------------------------------------------------------------------
+// Personen & Qualifikationen
+// ---------------------------------------------------------------------------
+
+model Person {
+  id                String   @id @default(cuid())
+  organisationId    String
+  name              String
+  email             String
+  aktiv             Boolean  @default(true)
+  praeferenzRolleId String?
+  createdAt         DateTime @default(now())
+
+  organisation     Organisation          @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  praeferenzRolle  Rolle?                @relation(fields: [praeferenzRolleId], references: [id], onDelete: SetNull)
+  qualifikationen  PersonQualifikation[]
+  verfuegbarkeiten Verfuegbarkeit[]
+  zuteilungen      Zuteilung[]
+  tokens           MagicLinkToken[]
+
+  @@unique([organisationId, email])
+  @@index([organisationId])
+}
+
+// n:m join table between Person and Rolle
+model PersonQualifikation {
+  personId String
+  rolleId  String
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  rolle  Rolle  @relation(fields: [rolleId], references: [id], onDelete: Cascade)
+
+  @@id([personId, rolleId])
+}
+
+// ---------------------------------------------------------------------------
+// Veranstaltungen
+// ---------------------------------------------------------------------------
+
+model EventSerie {
+  id             String   @id @default(cuid())
+  organisationId String
+  titel          String
+  rrule          String
+  aktiv          Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events       Event[]
+
+  @@index([organisationId])
+}
+
+model Event {
+  id             String      @id @default(cuid())
+  organisationId String
+  serieId        String?
+  titel          String
+  datum          DateTime
+  vorlaufMinuten Int         @default(60)
+  status         EventStatus @default(GEPLANT)
+  createdAt      DateTime    @default(now())
+
+  organisation     Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  serie            EventSerie?       @relation(fields: [serieId], references: [id], onDelete: SetNull)
+  slots            EventSlot[]
+  umfragerunden    UmfragrundEvent[]
+  verfuegbarkeiten Verfuegbarkeit[]
+  zuteilungen      Zuteilung[]
+
+  @@index([organisationId, datum])
+}
+
+model EventSlot {
+  id      String @id @default(cuid())
+  eventId String
+  rolleId String
+  anzahl  Int    @default(1)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rolle Rolle @relation(fields: [rolleId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, rolleId])
+}
+
+// ---------------------------------------------------------------------------
+// Umfragerunden
+// ---------------------------------------------------------------------------
+
+model Umfragerunde {
+  id             String            @id @default(cuid())
+  organisationId String
+  name           String
+  deadlineAt     DateTime
+  status         UmfragerundStatus @default(ENTWURF)
+  createdAt      DateTime          @default(now())
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  events       UmfragrundEvent[]
+
+  @@index([organisationId])
+}
+
+model UmfragrundEvent {
+  umfragerundId String
+  eventId       String
+
+  umfragerunde Umfragerunde @relation(fields: [umfragerundId], references: [id], onDelete: Cascade)
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([umfragerundId, eventId])
+}
+
+// ---------------------------------------------------------------------------
+// Verfügbarkeit & Zuteilung
+// ---------------------------------------------------------------------------
+
+model Verfuegbarkeit {
+  id                String                @id @default(cuid())
+  personId          String
+  eventId           String
+  status            Verfuegbarkeitsstatus
+  rollePraeferenzId String?
+  kommentar         String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  person          Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  event           Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  rollePraeferenz Rolle? @relation(fields: [rollePraeferenzId], references: [id], onDelete: SetNull)
+
+  @@unique([personId, eventId])
+}
+
+// Assignment of a person to an event in a specific role.
+// @@unique([eventId, personId]) prevents double-booking the same person on the
+// same event while allowing multiple people per role (anzahl > 1).
+model Zuteilung {
+  id          String           @id @default(cuid())
+  eventId     String
+  personId    String
+  rolleId     String
+  status      Zuteilungsstatus @default(VORSCHLAG_AUTO)
+  erstelltVon ZuteilungQuelle
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  event  Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  rolle  Rolle  @relation(fields: [rolleId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, personId])
+  @@index([eventId, rolleId])
+}
+
+// ---------------------------------------------------------------------------
+// Auth (team members + multi-tenant admin magic link)
+// ---------------------------------------------------------------------------
+
+model TeamLink {
+  id             String   @id @default(cuid())
+  organisationId String   @unique
+  token          String   @unique
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+}
+
+model MagicLinkToken {
+  id         String   @id @default(cuid())
+  token      String   @unique
+  personId   String
+  ablaufZeit DateTime
+  genutzt    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+}
+
+model AdminUser {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+
+  mitgliedschaften AdminMitgliedschaft[]
+}
+
+model AdminMitgliedschaft {
+  id             String     @id @default(cuid())
+  adminUserId    String
+  organisationId String
+  rolle          AdminRolle @default(ADMIN)
+  createdAt      DateTime   @default(now())
+
+  adminUser    AdminUser    @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([adminUserId, organisationId])
+  @@index([organisationId])
+}
+
+model AdminLoginToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  email      String
+  ablaufZeit DateTime
+  genutztAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+}
