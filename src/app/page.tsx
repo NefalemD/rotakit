@@ -11,7 +11,7 @@ export default function Home() {
     <main className="flex flex-1 flex-col items-center justify-center px-6 py-20">
       <div className="max-w-2xl space-y-8 text-center">
         <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-          RotaKit · Open Source (AGPL-3.0) &amp; Hosted in EU
+          RotaKit · Open Source (AGPL-3.0) &amp; Serverstandort Frankfurt
         </p>
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight">
           Faire Dienstplanung ohne Tabellen-Chaos
